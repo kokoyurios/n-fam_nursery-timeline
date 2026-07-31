@@ -5,7 +5,7 @@ import { VitePWA } from "vite-plugin-pwa";
 export default defineConfig({
   // Relative base so the built site works from a GitHub Pages project URL
   // like https://<user>.github.io/<repo>/ without any extra config.
-  base: "./",
+  base: "/n-fam_nursery-timeline/",
   plugins: [
     react(),
     VitePWA({
