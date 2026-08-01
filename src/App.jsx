@@ -232,6 +232,19 @@ const STORAGE_PREFIX = "nursery-timeline:";
 // never overwrites another day's data (the bug behind the old single-doc design)
 const CONFIG_DOC = doc(db, "nursery-timeline", "config");
 const DAYS_COLLECTION = collection(db, "nursery-timeline-days");
+// Firestore throws (synchronously!) if any field is `undefined` — strip those out
+// before every write so a stray undefined can never crash the whole app again.
+function sanitizeForFirestore(value) {
+  if (Array.isArray(value)) return value.map(sanitizeForFirestore);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const k in value) {
+      if (value[k] !== undefined) out[k] = sanitizeForFirestore(value[k]);
+    }
+    return out;
+  }
+  return value;
+}
 function loadStored(key, fallback) {
   try {
     const raw = localStorage.getItem(STORAGE_PREFIX + key);
@@ -368,7 +381,7 @@ export default function App() {
   useEffect(() => {
     if (configSkipRef.current) { configSkipRef.current = false; return; }
     const t = setTimeout(() => {
-      setDoc(CONFIG_DOC, { settings, shared, personMeta }, { merge: true }).catch(() => {});
+      setDoc(CONFIG_DOC, sanitizeForFirestore({ settings, shared, personMeta }), { merge: true }).catch(() => {});
     }, 300);
     return () => clearTimeout(t);
   }, [settings, shared, personMeta]);
@@ -393,7 +406,7 @@ export default function App() {
             // Firestore is empty (first connection / brand new project) but this
             // device already has data — upload it instead of wiping it out.
             Object.entries(initialLocalDataRef.current).forEach(([dateKey, dayBlocks]) => {
-              setDoc(doc(DAYS_COLLECTION, dateKey), { blocks: dayBlocks }).catch(() => {});
+              setDoc(doc(DAYS_COLLECTION, dateKey), sanitizeForFirestore({ blocks: dayBlocks })).catch(() => {});
             });
             return; // keep local state as-is; the writes above will trigger a fresh snapshot
           }
@@ -416,7 +429,7 @@ export default function App() {
   const setBlocksFor = (k, updater) => {
     setDataByDate((prev) => {
       const nextForKey = updater(prev[k] || []);
-      setDoc(doc(DAYS_COLLECTION, k), { blocks: nextForKey }).catch(() => {});
+      setDoc(doc(DAYS_COLLECTION, k), sanitizeForFirestore({ blocks: nextForKey })).catch(() => {});
       return { ...prev, [k]: nextForKey };
     });
   };
@@ -426,21 +439,21 @@ export default function App() {
   const updateSettings = (updater) => {
     setSettings((prev) => {
       const next = typeof updater === "function" ? updater(prev) : updater;
-      setDoc(CONFIG_DOC, { settings: next }, { merge: true }).catch(() => {});
+      setDoc(CONFIG_DOC, sanitizeForFirestore({ settings: next }), { merge: true }).catch(() => {});
       return next;
     });
   };
   const updateShared = (updater) => {
     setShared((prev) => {
       const next = typeof updater === "function" ? updater(prev) : updater;
-      setDoc(CONFIG_DOC, { shared: next }, { merge: true }).catch(() => {});
+      setDoc(CONFIG_DOC, sanitizeForFirestore({ shared: next }), { merge: true }).catch(() => {});
       return next;
     });
   };
   const updatePersonMeta = (updater) => {
     setPersonMeta((prev) => {
       const next = typeof updater === "function" ? updater(prev) : updater;
-      setDoc(CONFIG_DOC, { personMeta: next }, { merge: true }).catch(() => {});
+      setDoc(CONFIG_DOC, sanitizeForFirestore({ personMeta: next }), { merge: true }).catch(() => {});
       return next;
     });
   };
@@ -948,7 +961,8 @@ function Editor({ editor, settings, shared, dayBlocks, onClose, onSave, onDelete
       return;
     }
     const keepId = editing && initial.type === type ? initial.id : undefined;
-    onSave({ removeGroupOf, newBlocks: [{ id: keepId, person, type, start: st, end: en, label: type === "event" ? label : undefined }] });
+    const extra = type === "event" ? { label } : {};
+    onSave({ removeGroupOf, newBlocks: [{ id: keepId, person, type, start: st, end: en, ...extra }] });
   };
 
   return (
