@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef, createContext, useContext } from "react";
-import { doc, onSnapshot, setDoc } from "firebase/firestore";
+import { doc, collection, onSnapshot, setDoc } from "firebase/firestore";
 import { db } from "./firebaseConfig";
 
 /* ============================================================
@@ -227,9 +227,11 @@ function deriveQuickState(blocks) {
 
 /* ---------- localStorage persistence (fast local cache, works offline) ---------- */
 const STORAGE_PREFIX = "nursery-timeline:";
-// single shared Firestore document — every device with this app installed
-// reads/writes the same doc, so changes sync between phones automatically
-const STATE_DOC = doc(db, "nursery-timeline", "shared-state");
+// a small doc for rarely-changing settings/labels/colors, plus one document
+// PER DAY for schedules — this way editing one day, or editing settings,
+// never overwrites another day's data (the bug behind the old single-doc design)
+const CONFIG_DOC = doc(db, "nursery-timeline", "config");
+const DAYS_COLLECTION = collection(db, "nursery-timeline-days");
 function loadStored(key, fallback) {
   try {
     const raw = localStorage.getItem(STORAGE_PREFIX + key);
@@ -338,21 +340,48 @@ export default function App() {
   const [shared, setShared] = useStoredState("shared", defaultShared());
   const [personMeta, setPersonMeta] = useStoredState("personMeta", DEFAULT_PERSON_META);
   const [dataByDate, setDataByDate] = useStoredState("dataByDate", {});
+  const [editor, setEditor] = useState(null);
+  const [bannerEditor, setBannerEditor] = useState(null);
 
   // --- cross-device sync via Firestore ---
-  // listen for changes made on the other person's phone and apply them locally
-  const remoteSkipRef = useRef(false);
+  // config (settings/shared/personMeta) is one small doc; each day's schedule is
+  // its own doc, so a change on one phone can never stomp on another day's data
+  const configSkipRef = useRef(false);
   useEffect(() => {
     const unsub = onSnapshot(
-      STATE_DOC,
+      CONFIG_DOC,
       (snap) => {
         if (!snap.exists()) return;
         const data = snap.data();
-        remoteSkipRef.current = true;
+        configSkipRef.current = true;
         if (data.settings) setSettings(data.settings);
         if (data.shared) setShared(data.shared);
         if (data.personMeta) setPersonMeta(data.personMeta);
-        if (data.dataByDate) setDataByDate(data.dataByDate);
+      },
+      () => {
+        // offline, or firebaseConfig.js hasn't been filled in yet — app keeps working from local storage
+      }
+    );
+    return unsub;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (configSkipRef.current) { configSkipRef.current = false; return; }
+    const t = setTimeout(() => {
+      setDoc(CONFIG_DOC, { settings, shared, personMeta }, { merge: true }).catch(() => {});
+    }, 300);
+    return () => clearTimeout(t);
+  }, [settings, shared, personMeta]);
+
+  useEffect(() => {
+    const unsub = onSnapshot(
+      DAYS_COLLECTION,
+      (snap) => {
+        // the collection snapshot is always the authoritative full picture,
+        // so rebuilding dataByDate from it is always safe — never a partial/stale merge
+        const next = {};
+        snap.forEach((docSnap) => { next[docSnap.id] = docSnap.data().blocks || []; });
+        setDataByDate(next);
       },
       () => {
         // offline, or firebaseConfig.js hasn't been filled in yet — app keeps working from local storage
@@ -362,21 +391,42 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // push local changes up to Firestore so the other phone picks them up
-  useEffect(() => {
-    if (remoteSkipRef.current) { remoteSkipRef.current = false; return; }
-    const t = setTimeout(() => {
-      setDoc(STATE_DOC, { settings, shared, personMeta, dataByDate }, { merge: true }).catch(() => {});
-    }, 300);
-    return () => clearTimeout(t);
-  }, [settings, shared, personMeta, dataByDate]);
-  const [editor, setEditor] = useState(null);
-  const [bannerEditor, setBannerEditor] = useState(null);
-
   const key = dateKey(current);
   const blocks = dataByDate[key] || [];
 
-  const setBlocksFor = (k, updater) => setDataByDate((prev) => ({ ...prev, [k]: updater(prev[k] || []) }));
+  // updates local state immediately (optimistic) AND writes just this one day's
+  // document to Firestore — never touches any other day, so nothing else can be clobbered
+  const setBlocksFor = (k, updater) => {
+    setDataByDate((prev) => {
+      const nextForKey = updater(prev[k] || []);
+      setDoc(doc(DAYS_COLLECTION, k), { blocks: nextForKey }).catch(() => {});
+      return { ...prev, [k]: nextForKey };
+    });
+  };
+
+  // wrap the settings/shared/personMeta setters so every explicit change writes
+  // straight to Firestore at the point of the change (no reactive re-broadcast loop)
+  const updateSettings = (updater) => {
+    setSettings((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      setDoc(CONFIG_DOC, { settings: next }, { merge: true }).catch(() => {});
+      return next;
+    });
+  };
+  const updateShared = (updater) => {
+    setShared((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      setDoc(CONFIG_DOC, { shared: next }, { merge: true }).catch(() => {});
+      return next;
+    });
+  };
+  const updatePersonMeta = (updater) => {
+    setPersonMeta((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      setDoc(CONFIG_DOC, { personMeta: next }, { merge: true }).catch(() => {});
+      return next;
+    });
+  };
 
   const handleQuickAssign = (personId) => {
     const generated = quickAssign(personId, settings, shared);
@@ -487,7 +537,7 @@ export default function App() {
             />
           )}
           {view === "settings" && (
-            <SettingsView settings={settings} setSettings={setSettings} shared={shared} setShared={setShared} personMeta={personMeta} setPersonMeta={setPersonMeta} />
+            <SettingsView settings={settings} setSettings={updateSettings} shared={shared} setShared={updateShared} personMeta={personMeta} setPersonMeta={updatePersonMeta} />
           )}
         </div>
 
