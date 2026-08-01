@@ -373,14 +373,31 @@ export default function App() {
     return () => clearTimeout(t);
   }, [settings, shared, personMeta]);
 
+  // guards against the bug that wiped data: don't let an empty/lagging Firestore
+  // snapshot overwrite local data the very first time we connect. If Firestore has
+  // nothing yet but this device already has local history, push that up instead.
+  const initialLocalDataRef = useRef(dataByDate);
+  const hasSeededRef = useRef(false);
   useEffect(() => {
     const unsub = onSnapshot(
       DAYS_COLLECTION,
       (snap) => {
-        // the collection snapshot is always the authoritative full picture,
-        // so rebuilding dataByDate from it is always safe — never a partial/stale merge
         const next = {};
         snap.forEach((docSnap) => { next[docSnap.id] = docSnap.data().blocks || []; });
+
+        if (!hasSeededRef.current) {
+          hasSeededRef.current = true;
+          const remoteEmpty = Object.keys(next).length === 0;
+          const localHasData = Object.keys(initialLocalDataRef.current).length > 0;
+          if (remoteEmpty && localHasData) {
+            // Firestore is empty (first connection / brand new project) but this
+            // device already has data — upload it instead of wiping it out.
+            Object.entries(initialLocalDataRef.current).forEach(([dateKey, dayBlocks]) => {
+              setDoc(doc(DAYS_COLLECTION, dateKey), { blocks: dayBlocks }).catch(() => {});
+            });
+            return; // keep local state as-is; the writes above will trigger a fresh snapshot
+          }
+        }
         setDataByDate(next);
       },
       () => {
