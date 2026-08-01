@@ -4,12 +4,12 @@ import { getFirestore, enableIndexedDbPersistence } from "firebase/firestore";
 // ▼▼▼ ここをFirebaseコンソールの「プロジェクトの設定 → 全般 → マイアプリ」に
 //     表示される設定オブジェクトでそのまま置き換えてください ▼▼▼
 const firebaseConfig = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  storageBucket: "YOUR_PROJECT_ID.appspot.com",
-  messagingSenderId: "YOUR_SENDER_ID",
-  appId: "YOUR_APP_ID",
+  apiKey: "AIzaSyBbGHjfF8Bf5nPgHDy7Hy0zKeArPCTeNgI",
+  authDomain: "nursery-timeline.firebaseapp.com",
+  projectId: "nursery-timeline",
+  storageBucket: "nursery-timeline.firebasestorage.app",
+  messagingSenderId: "522352521615",
+  appId: "1:522352521615:web:8f327b90862d15ab4b1bfa",
 };
 // ▲▲▲ ここまで ▲▲▲
 
