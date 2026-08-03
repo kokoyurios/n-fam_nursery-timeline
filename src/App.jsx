@@ -125,21 +125,8 @@ const defaultShared = () => ({ dropoffDuration: 30, pickupDuration: 30 });
 
 /* ---------- schedule helpers ---------- */
 
-function splitAgainst(blocks, personId, start, end) {
-  const out = [];
-  for (const b of blocks) {
-    if (b.person !== personId) { out.push(b); continue; }
-    // office/commute/wfh are never fragmented — other schedules layer on top of them instead
-    if (b.type === "office" || b.type === "commute" || b.type === "wfh") { out.push(b); continue; }
-    if (b.end <= start || b.start >= end) { out.push(b); continue; }
-    if (b.start < start) out.push({ ...b, id: uid(), end: start });
-    if (b.end > end) out.push({ ...b, id: uid(), start: end });
-  }
-  return out;
-}
 function addBlockPlain(blocks, block) {
-  const cleared = splitAgainst(blocks, block.person, block.start, block.end);
-  return [...cleared, { ...block, id: block.id || uid() }];
+  return [...blocks, { ...block, id: block.id || uid() }];
 }
 function healAdjacent(blocks, person, start, end) {
   const before = blocks.find((b) => b.person === person && b.end === start && b.type !== "dropoff" && b.type !== "pickup");
